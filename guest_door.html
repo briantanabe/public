@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Protected Content</title>
+  <script src="https://cdn.jsdelivr.net/npm/argon2-browser@1.18.0/dist/argon2-bundled.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #0a0a0b; --card-bg: #141416; --border: #27272a;
+      --text: #fafafa; --text-muted: #71717a;
+      --accent: #3b82f6; --accent-hover: #2563eb; --error: #ef4444;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg); min-height: 100vh;
+      display: flex; align-items: center; justify-content: center;
+      padding: 24px; color: var(--text);
+    }
+    .container { width: 100%; max-width: 400px; display: none; }
+    .loading-screen {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 16px; color: var(--text-muted);
+    }
+    .loading-screen .spinner {
+      display: block; width: 32px; height: 32px;
+      border: 3px solid rgba(255,255,255,0.2); border-top-color: var(--accent);
+      border-radius: 50%; animation: spin 0.8s linear infinite;
+    }
+    .loading-screen .loading-text { font-size: 0.875rem; }
+    .card {
+      background: var(--card-bg); border: 1px solid var(--border);
+      border-radius: 12px; padding: 32px;
+      box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5);
+    }
+    .icon {
+      width: 48px; height: 48px; margin: 0 auto 24px;
+      display: flex; align-items: center; justify-content: center;
+      background: rgba(59,130,246,0.1); border-radius: 50%;
+    }
+    .icon svg { width: 24px; height: 24px; stroke: var(--accent); }
+    h1 { font-size: 1.25rem; font-weight: 600; text-align: center; margin-bottom: 8px; }
+    .subtitle { font-size: 0.875rem; color: var(--text-muted); text-align: center; margin-bottom: 24px; }
+    input[type="password"] {
+      width: 100%; padding: 14px 16px; font-size: 1rem;
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 8px; color: var(--text); outline: none;
+      transition: border-color 0.2s, box-shadow 0.2s; margin-bottom: 16px;
+    }
+    input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(59,130,246,0.1); }
+    input::placeholder { color: var(--text-muted); }
+    button {
+      width: 100%; padding: 14px 24px; font-size: 1rem; font-weight: 500;
+      background: var(--accent); color: white; border: none;
+      border-radius: 8px; cursor: pointer; transition: background 0.2s;
+    }
+    button:hover { background: var(--accent-hover); }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .error {
+      margin-top: 16px; padding: 12px;
+      background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.2);
+      border-radius: 8px; color: var(--error); font-size: 0.875rem;
+      text-align: center; display: none;
+    }
+    .error.visible { display: block; animation: shake 0.4s ease-in-out; }
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20%, 60% { transform: translateX(-8px); }
+      40%, 80% { transform: translateX(8px); }
+    }
+    .spinner {
+      display: none; width: 20px; height: 20px;
+      border: 2px solid rgba(255,255,255,0.3); border-top-color: white;
+      border-radius: 50%; animation: spin 0.8s linear infinite; margin: 0 auto;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .status { font-size: 0.75rem; color: var(--text-muted); text-align: center; margin-top: 12px; min-height: 1.5em; }
+    button.loading .btn-text { display: none; }
+    button.loading .spinner { display: block; }
+  </style>
+</head>
+<body>
+  <div class="loading-screen" id="loading-screen">
+    <div class="spinner"></div>
+    <div class="loading-text">Loading protected content...</div>
+  </div>
+  <div class="container">
+    <div class="card">
+      <div class="icon">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+        </svg>
+      </div>
+      <h1>Protected Content</h1>
+      <p class="subtitle">Enter the password to unlock this page</p>
+      <form id="unlock-form">
+        <input type="password" id="password" placeholder="Password" autocomplete="off" autofocus>
+        <button type="submit" id="submit-btn">
+          <span class="btn-text">Unlock</span>
+          <div class="spinner"></div>
+        </button>
+      </form>
+      <div class="error" id="error">Incorrect password. Please try again.</div>
+      <div class="status" id="status"></div>
+    </div>
+  </div>
+
+  <script>
+    const ENCRYPTED_DATA = "JCqGFxWFRNyYf1TYfYWUdQTwmwcKUXak+qxRVtAPNxJ2sPVXf9kh29cHeg00B90hKc663PBZzZVQ+IwgFXFM8R2LuC7wRGyzXxHPTx5SjhMRySBaL3R0Ld8hstJttnY3DiAfn73pIzCC07TaT3pSkf/pTyBkjoerhCZsY3oDHuXV7OKx8NXZTWJ58Gj9ivovucgUkEaT59R6XCmUhVE3cvOBOpvpspN3jqvUU3mOpqA08NeeeOZCuIBqiX0z8wEGVd+dm6M5ct+uK7Z0N+yfJ0cy1vU2WOBn+HUtvNzEg+gatAUiNQ0RMC8t/0i5b6f7surQjwgaE+DQ9m4YYxUdBG9wY64s2wbY+CL00GtzH7cIlfo12uAhk5BDcWU+CpQ5Z0Jhpoww/5UUmb7O1PMPZW0Z+z4h5gXQFTtOaU8nEfWH/Hv/QhDJ4hTMQnEU8/7d+91i5drGSnsV7WtVkwLHZbpVn5XTva0rAOKi983kM72ELwcXk6LfIp9kehxcRHbu769XY/XMQTLHR8ZUipRcmK0T5eWmmG3XRDRHBAvaNbRHxSN/zBMdpuY3v9TLYtZPW/83RHNXfn2i0BJhYnqM4VnJopAoFIGzUVfbVJcP6TXr+xaMSgsU1TyofZffgcYCuEIq3eIcWdYzucMwIc4789C6jxrb42gvDL1STdHjbII9xzymn1dWKpusmTKgD2/CLMt2TMXU8I5K1n3bvnD9DgrzkiwyFNeSOULT9Zev8/LcUYG9RQmbT2JyDnBReYlN0smAHNGzH5itd8rNmTfaBsmaa5qopvVTLFK6j2o8pym31OlywXk7rlNAu40Sj8XMF948lfFrhP8eCrGoi02/KZ0btP0AF2g2KFhrXVlYDMrT1lvxOxMXJ4kxOkSvCIQAH3nL6yLwJZTfsfhIeUe1+YCeFKoMB5F7mB8ZEOIWhB2Gqxm7ZHArtDHIywKI7f5hn9NnUpFzwQqxjEqb/xfn2A0/YR55CVImya7nakvBBX0HmF1cQBUi6po75HxCU19IEiZPicOLpvX+bhefUKiyVbfyVNQsviPb2QvnSgLqYdTrzF5nECnkQd2YOsGT3vOGqK+83hWOA7UmncL4AvlxUzt2uD8cfMoKm16ugXzW1FI2efBtQ8eiP6/it+Gzm3EdLRqrCIyQMYdP6tsGbKD+h3Hw9Va67KNTLoyMCsy8YcHYJimUat7VLA1Do+TVJrcGitYGBbLxLkmGbUeiCfrM+OUuMAw4MP8X/7Mexsakfj/es+cwWobjsu5lX+6KSVqrfffXJwZl3La3zKiG7mQ=";
+    const POW_DIFFICULTY = 18;
+    const ARGON2_TIME = 3;
+    const ARGON2_MEM = 65536;
+    const ARGON2_PARALLELISM = 4;
+
+    function hasLeadingZeroBits(bytes, bits) {
+      let zeroBits = 0;
+      for (let i = 0; i < bytes.length && zeroBits < bits; i++) {
+        if (bytes[i] === 0) { zeroBits += 8; }
+        else {
+          let b = bytes[i];
+          while ((b & 0x80) === 0 && zeroBits < bits) { zeroBits++; b <<= 1; }
+          break;
+        }
+      }
+      return zeroBits >= bits;
+    }
+
+    async function deriveKey1(password, salt, updateStatus) {
+      updateStatus("Verifying password...");
+      const result = await argon2.hash({
+        pass: password,
+        salt: salt,
+        time: ARGON2_TIME,
+        mem: ARGON2_MEM,
+        parallelism: ARGON2_PARALLELISM,
+        hashLen: 32,
+        type: argon2.ArgonType.Argon2id
+      });
+      return result.hash; // Return raw bytes, not imported key
+    }
+
+    async function findPoWNonce(key1, difficulty, updateStatus) {
+      // Find nonce where SHA256(key1 || nonce) has `difficulty` leading zero bits
+      // This is cryptographically enforced - cannot be skipped because key2 depends on nonce
+      let nonce = 0;
+      const startTime = Date.now();
+
+      while (true) {
+        const nonceBytes = new Uint8Array(8);
+        let n = nonce;
+        for (let i = 0; i < 8; i++) { nonceBytes[i] = n & 0xff; n = Math.floor(n / 256); }
+
+        const data = new Uint8Array(key1.length + 8);
+        data.set(key1);
+        data.set(nonceBytes, key1.length);
+
+        const hash = await crypto.subtle.digest('SHA-256', data);
+        if (hasLeadingZeroBits(new Uint8Array(hash), difficulty)) return nonceBytes;
+
+        nonce++;
+        if (nonce % 5000 === 0) {
+          const elapsed = (Date.now() - startTime) / 1000;
+          if (elapsed > 8) {
+            updateStatus("Taking a while... you may have entered the wrong password");
+          }
+          await new Promise(r => setTimeout(r, 0));
+        }
+      }
+    }
+
+    async function deriveKey2(key1, nonce) {
+      // key2 = SHA256(key1 || nonce || "encryption_key")
+      const suffix = new TextEncoder().encode("encryption_key");
+      const data = new Uint8Array(key1.length + nonce.length + suffix.length);
+      data.set(key1);
+      data.set(nonce, key1.length);
+      data.set(suffix, key1.length + nonce.length);
+
+      const hash = await crypto.subtle.digest('SHA-256', data);
+      return await crypto.subtle.importKey("raw", hash, { name: "AES-GCM" }, false, ["decrypt"]);
+    }
+
+    async function decrypt(password, updateStatus) {
+      const data = Uint8Array.from(atob(ENCRYPTED_DATA), c => c.charCodeAt(0));
+      const salt = data.slice(0, 16);
+      const iv = data.slice(16, 28);
+      const ciphertext = data.slice(28);
+
+      const key1 = await deriveKey1(password, salt, updateStatus);
+
+      updateStatus("Unlocking...");
+      const nonce = await findPoWNonce(key1, POW_DIFFICULTY, updateStatus);
+
+      const key2 = await deriveKey2(key1, nonce);
+
+      updateStatus("Almost done...");
+      const decrypted = await crypto.subtle.decrypt({ name: "AES-GCM", iv: iv }, key2, ciphertext);
+
+      const decompressed = pako.ungzip(new Uint8Array(decrypted));
+      return new TextDecoder().decode(decompressed);
+    }
+
+    const CACHE_KEY = "unlocked_" + ENCRYPTED_DATA.slice(0, 32);
+
+    function showContent(html) {
+      document.open();
+      document.write(html);
+      document.close();
+    }
+
+    function showPasswordForm() {
+      document.getElementById("loading-screen").style.display = "none";
+      document.querySelector(".container").style.display = "block";
+    }
+
+    // Check for cached content on load
+    const cached = sessionStorage.getItem(CACHE_KEY);
+    if (cached) {
+      // Set a fallback timeout - if we're still here after 500ms, cache load failed
+      const fallbackTimeout = setTimeout(() => {
+        sessionStorage.removeItem(CACHE_KEY);
+        showPasswordForm();
+      }, 500);
+
+      try {
+        showContent(cached);
+        // If showContent succeeds, the whole document is replaced and this never runs
+        clearTimeout(fallbackTimeout);
+      } catch (e) {
+        clearTimeout(fallbackTimeout);
+        sessionStorage.removeItem(CACHE_KEY);
+        showPasswordForm();
+      }
+    } else {
+      showPasswordForm();
+    }
+
+    document.getElementById("unlock-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const passwordInput = document.getElementById("password");
+      const submitBtn = document.getElementById("submit-btn");
+      const errorDiv = document.getElementById("error");
+      const statusDiv = document.getElementById("status");
+
+      const password = passwordInput.value;
+      if (!password) return;
+
+      submitBtn.classList.add("loading");
+      submitBtn.disabled = true;
+      errorDiv.classList.remove("visible");
+
+      try {
+        const html = await decrypt(password, msg => { statusDiv.textContent = msg; });
+        sessionStorage.setItem(CACHE_KEY, html);
+        showContent(html);
+      } catch (err) {
+        errorDiv.classList.add("visible");
+        statusDiv.textContent = "";
+        passwordInput.value = "";
+        passwordInput.focus();
+      } finally {
+        submitBtn.classList.remove("loading");
+        submitBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
